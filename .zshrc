@@ -70,3 +70,9 @@ export PATH="$HOME/.docker/bin:$PATH"
 
 export VISUAL="nvim"
 export EDITOR="nvim"
+
+function pruneDocker() {
+  echo "Pruning all docker containers, images, and volumes. This will remove all unused data."
+  docker system prune -a --volumes
+  echo "Docker prune complete."
+}
