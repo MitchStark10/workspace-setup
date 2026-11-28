@@ -7,23 +7,22 @@ return {
   },
   config = function()
     local treesitter = require("nvim-treesitter")
-    local languages = { "javascript", "typescript", "tsx", "c_sharp", "python", "markdown", "markdown_inline" }
+
+    -- Mason ships an x64 Tree-sitter CLI. Prefer the native ARM64 wrapper for
+    -- parser builds so the generated DLL matches the ARM64 Neovim process.
+    local local_bin = vim.fn.expand("~/.local/bin")
+    local mason_bin = vim.fs.joinpath(vim.fn.stdpath("data"), "mason", "bin")
+    local path = vim.split(vim.env.PATH or "", ";", { plain = true })
+    path = vim.tbl_filter(function(entry)
+      return entry ~= "" and vim.fs.normalize(entry) ~= vim.fs.normalize(mason_bin)
+    end, path)
+    vim.env.PATH = local_bin .. ";" .. table.concat(path, ";")
+    local compiler = vim.fs.joinpath(local_bin, "nvim-tree-sitter-cc.cmd")
+    if vim.fn.executable(compiler) == 1 then
+      vim.env.CC = compiler
+    end
 
     treesitter.setup()
-
-    -- Only fetch grammars that are actually missing. Calling install()
-    -- unconditionally re-downloads and recompiles every grammar on every
-    -- startup, which competes with LSP attach for no benefit.
-    local installed = {}
-    for _, lang in ipairs(treesitter.get_installed("parsers")) do
-      installed[lang] = true
-    end
-    local missing = vim.tbl_filter(function(lang)
-      return not installed[lang]
-    end, languages)
-    if #missing > 0 then
-      treesitter.install(missing)
-    end
 
     vim.api.nvim_create_autocmd("FileType", {
       pattern = { "javascript", "typescript", "typescriptreact", "cs", "python", "markdown" },

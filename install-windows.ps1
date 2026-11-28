@@ -82,14 +82,18 @@ if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
 }
 
 function Install-WingetPackage {
-    param([string]$Id, [string]$Name)
+    param([string]$Id, [string]$Name, [string]$Architecture)
     Write-Host "Checking for $Name..." -ForegroundColor Gray
     $check = winget list --id $Id -e
-    if ($check -match $Id) {
+    if (($check -match $Id) -and !$Architecture) {
         Write-Host "$Name is already installed." -ForegroundColor Green
     } else {
         Write-Host "Installing $Name..." -ForegroundColor Yellow
-        winget install --id $Id -e --silent --accept-source-agreements --accept-package-agreements
+        $args = @("install", "--id", $Id, "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements")
+        if ($Architecture) {
+            $args += @("--architecture", $Architecture, "--force")
+        }
+        winget @args
     }
 }
 
@@ -124,7 +128,13 @@ Install-WingetPackage "Microsoft.DotNet.SDK.10" ".NET SDK 10"
 # 5. Python
 Install-WingetPackage "Python.Python.3.12" "Python"
 
-# 6. uv (Astral)
+# 6. LLVM/Clang (required by nvim-treesitter to compile parsers)
+# Keep the compiler native so parsers match native ARM64 Neovim.
+Install-WingetPackage "LLVM.LLVM" "LLVM/Clang" -Architecture "arm64"
+Install-WingetPackage "zig.zig" "Zig" -Architecture "arm64"
+Install-WingetPackage "tree-sitter.tree-sitter-cli" "Tree-sitter CLI" -Architecture "arm64"
+
+# 7. uv (Astral)
 if (!(Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host "Installing uv..." -ForegroundColor Yellow
     powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
@@ -132,18 +142,51 @@ if (!(Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host "uv is already installed." -ForegroundColor Green
 }
 
-# 7. Neovim
-Install-WingetPackage "Neovim.Neovim" "Neovim"
+# 8. Neovim
+Install-WingetPackage "Neovim.Neovim" "Neovim" -Architecture "arm64"
 
-# 7.1 lazy.nvim self-bootstraps from init.lua on first launch, nothing to do here
+# 8.1 Configure an ARM64, allocator-compatible compiler for nvim-treesitter
+$NVIM_CC_DIR = Join-Path $HOME ".local\bin"
+$NVIM_CC = Join-Path $NVIM_CC_DIR "nvim-tree-sitter-cc.cmd"
+$TREE_SITTER = (Get-Command tree-sitter.exe -ErrorAction Stop).Source
+$TREE_SITTER_WRAPPER = Join-Path $NVIM_CC_DIR "tree-sitter.cmd"
+New-Item -Path $NVIM_CC_DIR -ItemType Directory -Force | Out-Null
+@"
+@echo off
+setlocal enabledelayedexpansion
+set "args="
+for %%a in (%*) do (
+    set "arg=%%a"
+    set "arg=!arg:x86_64-pc-windows-msvc=aarch64-windows-gnu!"
+    set "arg=!arg:aarch64-pc-windows-msvc=aarch64-windows-gnu!"
+    set "args=!args! !arg!"
+)
+zig cc -DTREE_SITTER_REUSE_ALLOCATOR !args!
+"@ | Set-Content -Path $NVIM_CC -Encoding ascii
+@"
+@echo off
+if /I `"%~1`"==`"build`" (
+  `"$TREE_SITTER`" build --reuse-allocator %2 %3 %4 %5 %6 %7 %8 %9
+) else (
+  `"$TREE_SITTER`" %*
+)
+"@ | Set-Content -Path $TREE_SITTER_WRAPPER -Encoding ascii
+[Environment]::SetEnvironmentVariable("CC", $NVIM_CC, "User")
+$env:CC = $NVIM_CC
+$env:Path = "$NVIM_CC_DIR;" + (($env:Path -split ";" | Where-Object {
+    $_ -and $_ -ne (Join-Path $env:LOCALAPPDATA "nvim-data\mason\bin")
+}) -join ";")
 
-# 7.2 Setup nvim as default for git
+# 8.2 Install configured Treesitter parsers once, outside normal startup
+nvim --headless +'lua require("nvim-treesitter").install({"javascript","typescript","tsx","c_sharp","python","markdown","markdown_inline"},{summary=true}):wait()' +'qa!'
+
+# 8.3 Setup nvim as default for git
 git config --global core.editor "nvim"
 
-# 8. The Silver Searcher (ag)
+# 9. The Silver Searcher (ag)
 Install-WingetPackage "hercules-ci.ag" "The Silver Searcher"
 
-# 9. Docker Desktop
+# 10. Docker Desktop
 Install-WingetPackage "Docker.DockerDesktop" "Docker Desktop"
 
 Write-Host "`nSetup complete! You may need to restart your terminal for all changes to take effect." -ForegroundColor Cyan
