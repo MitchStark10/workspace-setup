@@ -81,6 +81,58 @@ if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+# Detect native OS CPU architecture
+$rawArch = $null
+try {
+    $osArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+    if ($null -ne $osArch) {
+        $rawArch = "$osArch"
+    }
+} catch {
+    $rawArch = $null
+}
+
+if ([string]::IsNullOrWhiteSpace($rawArch)) {
+    try {
+        $rawArch = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" -Name PROCESSOR_ARCHITECTURE -ErrorAction Stop).PROCESSOR_ARCHITECTURE
+    } catch {
+        $rawArch = $null
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($rawArch)) {
+    $rawArch = if ($env:PROCESSOR_ARCHITEW6432) {
+        $env:PROCESSOR_ARCHITEW6432
+    } else {
+        $env:PROCESSOR_ARCHITECTURE
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($rawArch)) {
+    Write-Error "Unable to detect CPU architecture."
+    exit 1
+}
+
+switch ($rawArch.ToLowerInvariant()) {
+    "arm64" {
+        $WINGET_ARCH = "arm64"
+        $ZIG_TARGET = "aarch64-windows-gnu"
+    }
+    { $_ -in @("x64", "amd64", "x86_64") } {
+        $WINGET_ARCH = "x64"
+        $ZIG_TARGET = "x86_64-windows-gnu"
+    }
+    "x86" {
+        $WINGET_ARCH = "x86"
+        $ZIG_TARGET = "x86-windows-gnu"
+    }
+    default {
+        Write-Error "Unsupported CPU architecture: $rawArch"
+        exit 1
+    }
+}
+Write-Host "Detected CPU architecture: $WINGET_ARCH" -ForegroundColor Cyan
+
 function Install-WingetPackage {
     param([string]$Id, [string]$Name, [string]$Architecture)
     Write-Host "Checking for $Name..." -ForegroundColor Gray
@@ -129,10 +181,10 @@ Install-WingetPackage "Microsoft.DotNet.SDK.10" ".NET SDK 10"
 Install-WingetPackage "Python.Python.3.12" "Python"
 
 # 6. LLVM/Clang (required by nvim-treesitter to compile parsers)
-# Keep the compiler native so parsers match native ARM64 Neovim.
-Install-WingetPackage "LLVM.LLVM" "LLVM/Clang" -Architecture "arm64"
-Install-WingetPackage "zig.zig" "Zig" -Architecture "arm64"
-Install-WingetPackage "tree-sitter.tree-sitter-cli" "Tree-sitter CLI" -Architecture "arm64"
+# Keep the compiler native so parsers match native Neovim ($WINGET_ARCH).
+Install-WingetPackage "LLVM.LLVM" "LLVM/Clang" -Architecture $WINGET_ARCH
+Install-WingetPackage "zig.zig" "Zig" -Architecture $WINGET_ARCH
+Install-WingetPackage "tree-sitter.tree-sitter-cli" "Tree-sitter CLI" -Architecture $WINGET_ARCH
 
 # 7. uv (Astral)
 if (!(Get-Command uv -ErrorAction SilentlyContinue)) {
@@ -143,9 +195,9 @@ if (!(Get-Command uv -ErrorAction SilentlyContinue)) {
 }
 
 # 8. Neovim
-Install-WingetPackage "Neovim.Neovim" "Neovim" -Architecture "arm64"
+Install-WingetPackage "Neovim.Neovim" "Neovim" -Architecture $WINGET_ARCH
 
-# 8.1 Configure an ARM64, allocator-compatible compiler for nvim-treesitter
+# 8.1 Configure a native ($WINGET_ARCH), allocator-compatible compiler for nvim-treesitter
 $NVIM_CC_DIR = Join-Path $HOME ".local\bin"
 $NVIM_CC = Join-Path $NVIM_CC_DIR "nvim-tree-sitter-cc.cmd"
 $TREE_SITTER = (Get-Command tree-sitter.exe -ErrorAction Stop).Source
@@ -157,8 +209,9 @@ setlocal enabledelayedexpansion
 set "args="
 for %%a in (%*) do (
     set "arg=%%a"
-    set "arg=!arg:x86_64-pc-windows-msvc=aarch64-windows-gnu!"
-    set "arg=!arg:aarch64-pc-windows-msvc=aarch64-windows-gnu!"
+    set "arg=!arg:x86_64-pc-windows-msvc=$ZIG_TARGET!"
+    set "arg=!arg:aarch64-pc-windows-msvc=$ZIG_TARGET!"
+    set "arg=!arg:i686-pc-windows-msvc=$ZIG_TARGET!"
     set "args=!args! !arg!"
 )
 zig cc -DTREE_SITTER_REUSE_ALLOCATOR !args!
