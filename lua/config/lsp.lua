@@ -73,6 +73,7 @@ function M.setup()
       "github:Crashdummyy/mason-registry",
       "github:mason-org/mason-registry",
     },
+    PATH = "prepend",  -- Ensure Mason binaries are in PATH for LSP clients
   })
 
   -- Ensure tree-sitter CLI is available for nvim-treesitter parser builds
@@ -114,6 +115,12 @@ function M.setup()
   })
 
   vim.lsp.enable("ts_ls")
+
+  -- Explicitly configure TypeScript server with proper path handling
+  vim.lsp.config("ts_ls", {
+    cmd = { "typescript-language-server", "--stdio" },
+    root_dir = vim.lsp.buf.root_dir,
+  })
 
   vim.lsp.config("pyright", {
     root_dir = function(bufnr, on_dir)
