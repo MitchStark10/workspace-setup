@@ -76,3 +76,7 @@ function pruneDocker() {
   docker system prune -a --volumes
   echo "Docker prune complete."
 }
+
+# Prefer the user-installed .NET SDKs over system-wide installations.
+export DOTNET_ROOT="$HOME/.dotnet"
+export PATH="$DOTNET_ROOT:$PATH"
